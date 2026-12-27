@@ -73,6 +73,7 @@ namespace UiGfx {
             int resizeCaptureH = 0;
             bool capturingResize = false;
             bool usesDComp = false;
+            bool dcompNeedsCommit = false;
             bool flipModel = false;
             bool vsync = true;
             bool imguiReady = false;
@@ -1282,7 +1283,13 @@ namespace UiGfx {
             }
             curW = pendingW;
             curH = pendingH;
-            return createBackBufferViews();
+            if (!createBackBufferViews()) {
+                return false;
+            }
+            if (usesDComp) {
+                dcompNeedsCommit = true;
+            }
+            return true;
         }
 
         void D3D11Surface::resize(int width, int height) {
@@ -1407,8 +1414,15 @@ namespace UiGfx {
                 return;
             }
             // The swap chain was bound & committed to the DirectComposition visual in init();
-            // Present() updates the bound visual directly without redundant dcomp->Commit() calls.
+            // Present() updates the bound visual directly without redundant dcomp->Commit() calls,
+            // except once right after ResizeBuffers so DComp latches the resized buffer bounds.
             swapChain->Present(vsync ? 1u : 0u, 0u);
+            if (dcompNeedsCommit) {
+                dcompNeedsCommit = false;
+                if (usesDComp && dev != nullptr && dev->dcomp != nullptr) {
+                    dev->dcomp->Commit();
+                }
+            }
         }
 
         bool D3D11Surface::supportsResizeCapture() const {
@@ -1529,6 +1543,7 @@ namespace UiGfx {
                 return;
             }
             swapChain->Present(0u, 0u);
+            dcompNeedsCommit = false;
             if (usesDComp && dev != nullptr && dev->dcomp != nullptr) {
                 dev->dcomp->Commit();
             }

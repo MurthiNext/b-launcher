@@ -22,7 +22,6 @@ namespace {
     constexpr DWORD DWMWA_USE_IMMERSIVE_DARK_MODE_ = 20;
     constexpr DWORD DWMWA_WINDOW_CORNER_PREFERENCE_ = 33;
     constexpr DWORD DWMWA_BORDER_COLOR_ = 34;
-    constexpr DWORD DWMWA_CAPTION_COLOR_ = 35;
     constexpr int DWMWCP_DONOTROUND_ = 1;
     constexpr int DWMWCP_ROUND_ = 2;
     constexpr int DWMWCP_ROUNDSMALL_ = 3;
@@ -102,6 +101,19 @@ namespace {
         int value = dc != nullptr ? GetDeviceCaps(dc, LOGPIXELSX) : 96;
         return value > 0 ? value : 96;
     }
+
+    int querySystemMetric(int index, int dpi) {
+        using GetSystemMetricsForDpiFn = int(WINAPI*)(int, UINT);
+        static const GetSystemMetricsForDpiFn getSystemMetricsForDpi = []() -> GetSystemMetricsForDpiFn {
+            HMODULE user32 = GetModuleHandleW(L"user32.dll");
+            return user32 != nullptr ? (GetSystemMetricsForDpiFn) GetProcAddress(user32, "GetSystemMetricsForDpi")
+                                     : nullptr;
+        }();
+        if (getSystemMetricsForDpi != nullptr && dpi > 0) {
+            return getSystemMetricsForDpi(index, (UINT) dpi);
+        }
+        return GetSystemMetrics(index);
+    }
 }
 
 BorderlessWindow::BorderlessWindow() = default;
@@ -151,9 +163,15 @@ bool BorderlessWindow::create(const std::wstring& title, int clientWidth, int cl
         return false;
     }
     currentDpi = queryWindowDpi(hwnd, nullptr);
-    SetWindowPos(hwnd, nullptr, 0, 0, 0, 0, SWP_FRAMECHANGED | SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER);
+    SetWindowPos(hwnd, nullptr, 0, 0, 0, 0,
+                 SWP_FRAMECHANGED | SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
     if (bigIcon != nullptr || smallIcon != nullptr) {
         setIcons(bigIcon, smallIcon);
+    }
+    RECT client = {};
+    if (GetClientRect(hwnd, &client) && client.right > client.left && client.bottom > client.top) {
+        width = client.right - client.left;
+        height = client.bottom - client.top;
     }
     UiGfx::SurfaceCreateInfo info;
     info.nativeWindow = hwnd;
@@ -171,6 +189,8 @@ bool BorderlessWindow::create(const std::wstring& title, int clientWidth, int cl
     glContext = (HGLRC) surface->nativeGlContext();
     // The corner fallback depends on whether the surface supports alpha composition.
     applyFrame();
+    SetWindowPos(hwnd, nullptr, 0, 0, 0, 0,
+                 SWP_FRAMECHANGED | SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
     surfaceDirty = true;
     return true;
 }
@@ -315,8 +335,6 @@ void BorderlessWindow::applyFrame() {
     }
     MARGINS margins = {1, 1, 1, 1};
     DwmExtendFrameIntoClientArea(hwnd, &margins);
-    COLORREF none = DWMWA_COLOR_NONE_;
-    DwmSetWindowAttribute(hwnd, DWMWA_CAPTION_COLOR_, &none, sizeof(none));
     int corner = cornerPreference();
     if (FAILED(DwmSetWindowAttribute(hwnd, DWMWA_WINDOW_CORNER_PREFERENCE_, &corner, sizeof(corner)))) {
         // Before Windows 11 DWM cannot round the corners. A region can, but its edge is aliased, so
@@ -868,7 +886,11 @@ int BorderlessWindow::activeCornerRadius() const {
 LRESULT WINAPI BorderlessWindow::windowProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
     if (msg == WM_NCCREATE) {
         auto* create = reinterpret_cast<CREATESTRUCTW*>(lParam);
-        SetWindowLongPtrW(hwnd, GWLP_USERDATA, reinterpret_cast<LONG_PTR>(create->lpCreateParams));
+        auto* created = reinterpret_cast<BorderlessWindow*>(create->lpCreateParams);
+        SetWindowLongPtrW(hwnd, GWLP_USERDATA, reinterpret_cast<LONG_PTR>(created));
+        if (created != nullptr) {
+            created->hwnd = hwnd;
+        }
     }
     auto* self = reinterpret_cast<BorderlessWindow*>(GetWindowLongPtrW(hwnd, GWLP_USERDATA));
     ImGuiContext* previous = ImGui::GetCurrentContext();
@@ -956,16 +978,24 @@ LRESULT BorderlessWindow::handle(UINT msg, WPARAM wParam, LPARAM lParam) {
             return result;
         }
         case WM_NCCALCSIZE:
-            if (wParam == TRUE && !framed) {
+            if (!framed) {
+                if (wParam == FALSE) {
+                    return 0;
+                }
                 auto* params = reinterpret_cast<NCCALCSIZE_PARAMS*>(lParam);
                 if (IsZoomed(hwnd)) {
-                    int frameX = GetSystemMetrics(SM_CXFRAME) + GetSystemMetrics(SM_CXPADDEDBORDER);
-                    int frameY = GetSystemMetrics(SM_CYFRAME) + GetSystemMetrics(SM_CXPADDEDBORDER);
+                    int windowDpi = dpi();
+                    int frameX = querySystemMetric(SM_CXFRAME, windowDpi) +
+                            querySystemMetric(SM_CXPADDEDBORDER, windowDpi);
+                    int frameY = querySystemMetric(SM_CYFRAME, windowDpi) +
+                            querySystemMetric(SM_CXPADDEDBORDER, windowDpi);
                     params->rgrc[0].left += frameX;
                     params->rgrc[0].right -= frameX;
                     params->rgrc[0].top += frameY;
                     params->rgrc[0].bottom -= frameY;
-                } else if (inSizeMove) {
+                    return 0;
+                }
+                if (inSizeMove) {
                     // Keep the last frame anchored to the edge that did not move
                     // until OpenGL presents the resized frame. Left/top alignment
                     // would briefly shift right/bottom-anchored controls instead.
@@ -976,7 +1006,7 @@ LRESULT BorderlessWindow::handle(UINT msg, WPARAM wParam, LPARAM lParam) {
                     return (fixedRight ? WVR_ALIGNRIGHT : WVR_ALIGNLEFT) |
                             (fixedBottom ? WVR_ALIGNBOTTOM : WVR_ALIGNTOP);
                 }
-                return WVR_REDRAW;
+                return 0;
             }
             break;
         case WM_NCHITTEST: {
@@ -1023,25 +1053,27 @@ LRESULT BorderlessWindow::handle(UINT msg, WPARAM wParam, LPARAM lParam) {
         case WM_SIZE:
             if (wParam != SIZE_MINIMIZED) {
                 surfaceDirty = true;
-            }
-            if (resizable && wParam != SIZE_MINIMIZED) {
                 int nextWidth = LOWORD(lParam);
                 int nextHeight = HIWORD(lParam);
                 bool changed = nextWidth != width || nextHeight != height;
-                width = nextWidth;
-                height = nextHeight;
-                if (surface && nextWidth > 0 && nextHeight > 0) {
-                    surface->resize(nextWidth, nextHeight);
+                if (nextWidth > 0 && nextHeight > 0) {
+                    width = nextWidth;
+                    height = nextHeight;
+                    if (surface) {
+                        surface->resize(nextWidth, nextHeight);
+                    }
                 }
-                applyRegion();
-                if (inSizeMove) {
-                    // Wait until the native position/size operation has returned
-                    // before submitting the prepared image to the window drawable.
-                    InvalidateRect(hwnd, nullptr, FALSE);
-                    lastResizeFrame = GetTickCount64();
-                } else if (changed && !showing && onModalFrame && IsWindowVisible(hwnd)) {
-                    pendingPaint = true;
-                    InvalidateRect(hwnd, nullptr, FALSE);
+                if (resizable) {
+                    applyRegion();
+                    if (inSizeMove) {
+                        // Wait until the native position/size operation has returned
+                        // before submitting the prepared image to the window drawable.
+                        InvalidateRect(hwnd, nullptr, FALSE);
+                        lastResizeFrame = GetTickCount64();
+                    } else if (changed && !showing && onModalFrame && IsWindowVisible(hwnd)) {
+                        pendingPaint = true;
+                        InvalidateRect(hwnd, nullptr, FALSE);
+                    }
                 }
             }
             break;
