@@ -155,7 +155,10 @@ void
 set_network_settings (network_settings settings)
 {
   auto &s = state ();
-  std::lock_guard lock (s.settings_mutex);
+  std::scoped_lock lock (s.settings_mutex, s.health_mutex);
+  if (s.settings.proxy != settings.proxy
+      || s.settings.use_system_proxy != settings.use_system_proxy)
+    s.health.clear ();
   s.settings = std::move (settings);
 }
 

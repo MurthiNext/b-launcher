@@ -177,6 +177,8 @@ namespace ForgottenMelody {
             NETWORK_GROUP,
             SOURCES_GROUP,
             SYSTEM_PROXY,
+            MANUAL_PROXY_LABEL,
+            MANUAL_PROXY,
             OFFLINE_LAUNCH,
             SOURCE_MINECRAFT_LABEL,
             SOURCE_MINECRAFT,
@@ -421,6 +423,7 @@ namespace ForgottenMelody {
                 {NETWORK_GROUP, I18n::key("ui.settings.launcher.network")},
                 {SOURCES_GROUP, I18n::key("ui.settings.launcher.download_sources")},
                 {SYSTEM_PROXY, I18n::key("ui.settings.launcher.system_proxy")},
+                {MANUAL_PROXY_LABEL, I18n::key("ui.settings.launcher.manual_proxy")},
                 {OFFLINE_LAUNCH, I18n::key("ui.settings.launcher.offline_launch")},
                 {SOURCE_ASSETS_LABEL, I18n::key("downloads.sources.assets")},
                 {DELETION_GROUP, I18n::key("ui.settings.launcher.deletion_settings")},
@@ -508,6 +511,7 @@ namespace ForgottenMelody {
                 {SEC_NETWORK, "downloads.sources.assets", "ui.settings.screen.kw.mirror_bmclapi", nullptr},
                 {SEC_NETWORK, nullptr, "ui.settings.screen.kw.mirror_mcim", "Modrinth CurseForge MCIM"},
                 {SEC_NETWORK, "ui.settings.launcher.system_proxy", "ui.settings.screen.kw.system_proxy", nullptr},
+                {SEC_NETWORK, "ui.settings.launcher.manual_proxy", "ui.settings.screen.kw.manual_proxy", nullptr},
                 {SEC_NETWORK, "ui.settings.launcher.offline_launch", nullptr, nullptr},
                 {SEC_ADVANCED, "ui.settings.launcher.delete_mode", "ui.settings.screen.kw.delete_mode", nullptr},
                 {SEC_ADVANCED, "ui.settings.launcher.delete_confirm", "ui.settings.screen.kw.delete_confirm", nullptr},
@@ -685,6 +689,28 @@ namespace ForgottenMelody {
             }
         };
 
+        class ProxyEdit : public exui::EditBox {
+        public:
+            EXUI_WIDGET_TYPE(ProxyEdit, exui::EditBox)
+
+            void OnFocusChanged(bool focused) override {
+                EditBox::OnFocusChanged(focused);
+                if (!focused) {
+                    Network::setManualProxy(trimmed(GetText()));
+                    if (auto* window = GetWindow(); window && !window->IsDestroying()) {
+                        SetText(Platform::widen(Network::manualProxy()));
+                    }
+                }
+            }
+
+            bool OnKeyDown(UINT key, UINT flags) override {
+                if (key != VK_RETURN && key != VK_ESCAPE) return EditBox::OnKeyDown(key, flags);
+                if (key == VK_ESCAPE) SetText(Platform::widen(Network::manualProxy()));
+                if (auto* window = GetWindow()) window->SetFocusedWidget(nullptr);
+                return true;
+            }
+        };
+
         class SettingsWindow : public SectionedForm {
         public:
             bool create(HWND parent) {
@@ -780,6 +806,7 @@ namespace ForgottenMelody {
                         {NETWORK_GROUP, ControlKind::Group},
                         {SOURCES_GROUP, ControlKind::Group},
                         {SYSTEM_PROXY, ControlKind::Check},
+                        {MANUAL_PROXY_LABEL, ControlKind::Label},
                         {OFFLINE_LAUNCH, ControlKind::Check},
                         {SOURCE_MINECRAFT_LABEL, ControlKind::Label},
                         {SOURCE_MINECRAFT, ControlKind::Combo},
@@ -870,6 +897,7 @@ namespace ForgottenMelody {
                     return false;
                 }
                 AddControls(CONTROLS);
+                AddControl(MANUAL_PROXY, std::make_shared<ProxyEdit>());
                 SetText(SOURCE_MINECRAFT_LABEL, L"Minecraft");
                 SetText(SOURCE_MODRINTH_LABEL, L"Modrinth");
                 SetText(SOURCE_CURSEFORGE_LABEL, L"CurseForge");
@@ -923,8 +951,9 @@ namespace ForgottenMelody {
                 MoveInto(pages.at(LAUNCHER)->GetContent(),
                          {LOOK, UI_LANGUAGE_LABEL, UI_LANGUAGE, STYLE_LABEL, STYLE, STYLE_HINT, RESTART,
                           MOD_NAMES_LABEL, MOD_NAMES, AVATAR_LABEL, AVATAR, ALLOW_MULTI});
-                MoveInto(pages.at(NETWORK_PAGE)->GetContent(),
-                         {SOURCES_GROUP, NETWORK_GROUP, SYSTEM_PROXY, OFFLINE_LAUNCH});
+                MoveInto(
+                        pages.at(NETWORK_PAGE)->GetContent(),
+                        {SOURCES_GROUP, NETWORK_GROUP, SYSTEM_PROXY, MANUAL_PROXY_LABEL, MANUAL_PROXY, OFFLINE_LAUNCH});
                 for (const auto& source : DOWNLOAD_SOURCES) {
                     MoveInto(pages.at(NETWORK_PAGE)->GetContent(), {source.label, source.control});
                 }
@@ -1104,6 +1133,7 @@ namespace ForgottenMelody {
 
             void OnAction(uint32_t id) override {
                 if (id < FIRST_CONTROL) {
+                    finishProxyEdit();
                     SectionedForm::OnAction(id);
                     return;
                 }
@@ -1251,7 +1281,17 @@ namespace ForgottenMelody {
             std::vector<AboutLink> projectLinks, thanksLinks, creditLinks;
             std::vector<SearchHit> searchHits;
 
+            void finishProxyEdit() {
+                if (auto* widget = GetFocusedWidget(); widget && widget->As<ProxyEdit>()) {
+                    SetFocusedWidget(nullptr);
+                }
+            }
+
             LRESULT HandleMessage(UINT msg, WPARAM wp, LPARAM lp) override {
+                if (msg == WM_CLOSE || (msg == WM_KILLFOCUS && reinterpret_cast<HWND>(wp) != GetHwnd()) ||
+                    (msg == WM_NCLBUTTONDOWN && wp == HTCAPTION)) {
+                    finishProxyEdit();
+                }
                 if (msg == WM_KEYDOWN) {
                     const bool ctrl = (GetKeyState(VK_CONTROL) & 0x8000) != 0;
                     if (wp == 'F' && ctrl) {
@@ -1713,7 +1753,11 @@ namespace ForgottenMelody {
                     sources.push_back(setting(source.label, {field(source.control, 200, 28)}, srcLw));
                 setPageLayout(NETWORK_PAGE,
                               Layout::Column({formGroup(SOURCES_GROUP, std::move(sources)),
-                                              formGroup(NETWORK_GROUP, {toggle(SYSTEM_PROXY), toggle(OFFLINE_LAUNCH)})},
+                                              formGroup(NETWORK_GROUP,
+                                                        {toggle(SYSTEM_PROXY),
+                                                         setting(MANUAL_PROXY_LABEL, {field(MANUAL_PROXY, 0)},
+                                                                 labelWidthFor({MANUAL_PROXY_LABEL})),
+                                                         toggle(OFFLINE_LAUNCH)})},
                                              15));
 
                 int delLw = labelWidthFor({DELETE_MODE_LABEL}, 95, 180);
@@ -2161,6 +2205,8 @@ namespace ForgottenMelody {
                     UpdateText(item.id, I18n::trw(item.key));
                 }
                 Control<exui::EditBox>(SEARCH_BOX).SetPlaceholder(I18n::trw("ui.settings.screen.search_hint"));
+                Control<exui::EditBox>(MANUAL_PROXY)
+                        .SetPlaceholder(I18n::trw("ui.settings.launcher.manual_proxy_hint"));
                 updateFooter();
                 FindControl(PRODUCT)->SetFont(exui::DisplayFontFamily(), 22, Gdiplus::FontStyleBold);
                 FindControl(DOWNLOAD_NOTE)->SetTooltipText(Text(DOWNLOAD_NOTE));
@@ -2280,6 +2326,7 @@ namespace ForgottenMelody {
                 Control<exui::Label>(STYLE_HINT).SetTrimming(Gdiplus::StringTrimmingEllipsisCharacter);
                 SetChecked(ALLOW_MULTI, Config::data().value("allowMultipleInstances", true));
                 SetChecked(SYSTEM_PROXY, Network::systemProxy());
+                SetText(MANUAL_PROXY, Platform::widen(Network::manualProxy()));
                 SetChecked(OFFLINE_LAUNCH, Network::offlineLaunch());
                 SetChecked(DELETE_CONFIRM, Deletion::confirmPermanent());
                 FindControl(RESET_SETTINGS)->SetTextColor(0xD2C00000);
@@ -2297,7 +2344,10 @@ namespace ForgottenMelody {
                 FindControl(RESTART)->SetEnabled(!busy);
                 FindControl(RESET_SETTINGS)->SetEnabled(!busy);
                 SetChecked(ALLOW_MULTI, Config::data().value("allowMultipleInstances", true));
-                SetChecked(SYSTEM_PROXY, Network::systemProxy());
+                bool useSystem = Network::systemProxy();
+                SetChecked(SYSTEM_PROXY, useSystem);
+                FindControl(MANUAL_PROXY_LABEL)->SetEnabled(!useSystem);
+                FindControl(MANUAL_PROXY)->SetEnabled(!useSystem);
                 SetChecked(OFFLINE_LAUNCH, Network::offlineLaunch());
                 SetChecked(DELETE_CONFIRM, Deletion::confirmPermanent());
                 const std::vector<std::wstring> orderLabels = optionLabels(DownloadSources::ORDERS);

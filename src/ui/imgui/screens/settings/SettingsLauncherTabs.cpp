@@ -768,6 +768,16 @@ namespace SettingsScreen::detail {
                     "settings#systemProxy", [] { return Network::systemProxy(); },
                     [](bool on) { Network::setSystemProxy(on); }, y, blocked);
             y += Page::ROW_H;
+            bool useSystem = Network::systemProxy();
+            float savedAlpha = UiRender::alphaMul;
+            if (useSystem) {
+                UiRender::alphaMul = savedAlpha * 0.45f;
+            }
+            textRow("settings#manualProxy", I18n::tr("ui.settings.launcher.manual_proxy").data(), Network::manualProxy,
+                    Network::setManualProxy, y, blocked || useSystem,
+                    I18n::tr("ui.settings.launcher.manual_proxy_hint").data());
+            UiRender::alphaMul = savedAlpha;
+            y += Page::ROW_H;
             Page::label(std::string(I18n::tr("ui.settings.launcher.offline_launch")), y);
             toggle(
                     "settings#offlineLaunch", [] { return Network::offlineLaunch(); },
@@ -893,17 +903,19 @@ namespace SettingsScreen::detail {
     }
 
     void drawNetwork(bool covered) {
-        float contentH = 2 * Page::CAPTION_H + 6 * Page::ROW_H + Page::GAP;
+        constexpr int sources = (int) DownloadSources::KINDS.size();
+        constexpr int rows = 3;
+        float contentH = 2 * Page::CAPTION_H + (sources + rows) * Page::ROW_H + Page::GAP;
         Page::Scroll body("settings#network", Page::top(), MainWindow::height() - 14.0f, contentH);
         bool outside = body.begin();
         bool blocked = outside || covered;
         float y = body.top - body.offset;
         Page::caption(std::string(I18n::tr("ui.settings.launcher.download_sources")), y);
-        Page::card(y + Page::CAPTION_H, 4);
+        Page::card(y + Page::CAPTION_H, sources);
         downloadRows(y + Page::CAPTION_H, blocked);
-        y += Page::CAPTION_H + 4 * Page::ROW_H + Page::GAP;
+        y += Page::CAPTION_H + sources * Page::ROW_H + Page::GAP;
         Page::caption(std::string(I18n::tr("ui.settings.launcher.network")), y);
-        Page::card(y + Page::CAPTION_H, 2);
+        Page::card(y + Page::CAPTION_H, rows);
         networkRows(y + Page::CAPTION_H, blocked);
         body.end();
     }
