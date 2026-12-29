@@ -20,6 +20,7 @@ struct server_address
 };
 
 std::optional<server_address> parse_server_address (std::string_view text);
+bool ipv6_literal (const std::string &host);
 
 struct server_status
 {

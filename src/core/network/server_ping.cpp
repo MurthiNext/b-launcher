@@ -369,9 +369,7 @@ bool
 ip_literal (const std::string &host)
 {
   in_addr v4 {};
-  in6_addr v6 {};
-  return inet_pton (AF_INET, host.c_str (), &v4) == 1
-         || inet_pton (AF_INET6, host.c_str (), &v6) == 1;
+  return inet_pton (AF_INET, host.c_str (), &v4) == 1 || ipv6_literal (host);
 }
 
 std::optional<server_address>
@@ -761,6 +759,13 @@ read_status (const nlohmann::json &doc)
   return out;
 }
 
+}
+
+bool
+ipv6_literal (const std::string &host)
+{
+  in6_addr v6 {};
+  return inet_pton (AF_INET6, host.c_str (), &v6) == 1;
 }
 
 std::optional<server_address>
