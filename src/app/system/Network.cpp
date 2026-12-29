@@ -15,71 +15,181 @@
 namespace Network {
 
     namespace {
-        const char* const KEY = "systemProxy";
-        const char* const MANUAL_KEY = "manualProxy";
+        const char* const MODE_KEY = "proxyMode";
+        const char* const PROTOCOL_KEY = "proxyProtocol";
+        const char* const ADDRESS_KEY = "proxyAddress";
+        const char* const LEGACY_SYSTEM_KEY = "systemProxy";
+        const char* const LEGACY_MANUAL_KEY = "manualProxy";
         const char* const OFFLINE_KEY = "offlineLaunch";
 
-        std::string normalizeProxy(std::string_view value) {
+        struct ParsedProxy {
+            std::optional<ProxyProtocol> protocol;
+            std::string address;
+        };
+
+        const char* modeKey(ProxyMode mode) {
+            for (const ProxyModeOption& option : PROXY_MODES) {
+                if (option.value == mode) return option.key;
+            }
+            return "none";
+        }
+
+        std::optional<ProxyMode> parseMode(std::string_view key) {
+            for (const ProxyModeOption& option : PROXY_MODES) {
+                if (b_launcher_base::iequals(key, option.key)) return option.value;
+            }
+            return std::nullopt;
+        }
+
+        const char* protocolKey(ProxyProtocol protocol) {
+            for (const ProxyProtocolOption& option : PROXY_PROTOCOLS) {
+                if (option.value == protocol) return option.key;
+            }
+            return "http";
+        }
+
+        std::optional<ProxyProtocol> parseProtocol(std::string_view key) {
+            for (const ProxyProtocolOption& option : PROXY_PROTOCOLS) {
+                if (b_launcher_base::iequals(key, option.key)) return option.value;
+            }
+            return std::nullopt;
+        }
+
+        std::string normalizeRaw(std::string_view value) {
             value = b_launcher_base::trim(value);
             if (value.size() > 1 && value.back() == '/') value.remove_suffix(1);
             return std::string(value);
         }
 
-        bool validProxy(std::string_view address) {
-            if (address.empty()) return true;
-            size_t sep = address.find("://");
-            if (sep != std::string_view::npos) {
-                std::string scheme = b_launcher_base::to_lower(address.substr(0, sep));
-                if (scheme != "http" && scheme != "https" && scheme != "socks5" && scheme != "socks5h") return false;
-                address.remove_prefix(sep + 3);
+        std::optional<ParsedProxy> parseProxy(std::string_view raw) {
+            std::string normalized = normalizeRaw(raw);
+            std::string_view view(normalized);
+            if (view.empty()) return ParsedProxy{std::nullopt, std::string()};
+
+            std::optional<ProxyProtocol> protocol;
+            if (size_t sep = view.find("://"); sep != std::string_view::npos) {
+                std::string scheme = b_launcher_base::to_lower(view.substr(0, sep));
+                if (scheme == "http") {
+                    protocol = ProxyProtocol::Http;
+                } else if (scheme == "socks5" || scheme == "socks5h") {
+                    protocol = ProxyProtocol::Socks5;
+                } else {
+                    return std::nullopt;
+                }
+                view.remove_prefix(sep + 3);
             }
-            if (address.find_first_of("/\\@?#") != std::string_view::npos ||
-                std::any_of(address.begin(), address.end(), [](unsigned char c) { return c <= 32 || c == 127; }))
-                return false;
-            auto server = b_launcher_base::net::parse_server_address(address);
-            if (!server || !server->explicit_port || server->host.find_first_of("[]") != std::string::npos)
-                return false;
-            return !address.starts_with('[') || b_launcher_base::net::ipv6_literal(server->host);
+            if (view.find_first_of("/\\@?#") != std::string_view::npos ||
+                std::any_of(view.begin(), view.end(), [](unsigned char c) { return c <= 32 || c == 127; })) {
+                return std::nullopt;
+            }
+            auto server = b_launcher_base::net::parse_server_address(view);
+            if (!server || !server->explicit_port || server->host.find_first_of("[]") != std::string::npos) {
+                return std::nullopt;
+            }
+            if (view.starts_with('[') && !b_launcher_base::net::ipv6_literal(server->host)) {
+                return std::nullopt;
+            }
+            return ParsedProxy{protocol, std::string(view)};
         }
 
-        // An empty address selects a direct connection. A malformed setting needs a warning.
-        std::optional<std::string> savedProxy() {
+        // An empty address leaves custom mode direct until the user fills one in.
+        // A malformed saved setting returns nullopt so apply() can warn the user.
+        std::optional<ParsedProxy> savedProxy() {
             const auto& config = Config::data();
-            auto it = config.find(MANUAL_KEY);
-            if (it == config.end()) return std::string();
+            auto it = config.find(ADDRESS_KEY);
+            if (it == config.end()) {
+                it = config.find(LEGACY_MANUAL_KEY);
+                if (it == config.end()) return ParsedProxy{std::nullopt, std::string()};
+            }
             const auto* value = it->get_ptr<const std::string*>();
             if (!value) return std::nullopt;
-            std::string address = normalizeProxy(*value);
-            if (!validProxy(address)) return std::nullopt;
-            return address;
+            return parseProxy(*value);
         }
     }
 
-    bool systemProxy() {
-        return b_launcher_base::json_bool(Config::data(), KEY);
+    ProxyMode proxyMode() {
+        const auto& config = Config::data();
+        if (auto it = config.find(MODE_KEY); it != config.end()) {
+            if (const auto* value = it->get_ptr<const std::string*>()) {
+                if (auto mode = parseMode(*value)) return *mode;
+            }
+        }
+        if (b_launcher_base::json_bool(config, LEGACY_SYSTEM_KEY)) return ProxyMode::System;
+        if (auto it = config.find(LEGACY_MANUAL_KEY); it != config.end()) {
+            if (const auto* value = it->get_ptr<const std::string*>();
+                value && !b_launcher_base::trim(*value).empty()) {
+                return ProxyMode::Custom;
+            }
+        }
+        return ProxyMode::None;
     }
 
-    void setSystemProxy(bool on) {
-        Config::data()[KEY] = on;
+    void setProxyMode(ProxyMode mode) {
+        auto& config = Config::data();
+        if (config.contains(MODE_KEY) && mode == proxyMode()) return;
+        config[MODE_KEY] = modeKey(mode);
+        config[LEGACY_SYSTEM_KEY] = (mode == ProxyMode::System);
         Config::save();
         apply();
     }
 
-    std::string manualProxy() {
-        return savedProxy().value_or("");
+    ProxyProtocol proxyProtocol() {
+        const auto& config = Config::data();
+        if (auto it = config.find(PROTOCOL_KEY); it != config.end()) {
+            if (const auto* value = it->get_ptr<const std::string*>()) {
+                if (auto protocol = parseProtocol(*value)) return *protocol;
+            }
+        }
+        if (auto saved = savedProxy(); saved && saved->protocol) return *saved->protocol;
+        return ProxyProtocol::Http;
     }
 
-    void setManualProxy(const std::string& value) {
-        std::string address = normalizeProxy(value);
-        if (!validProxy(address)) {
-            auto message = address.find('@') != std::string::npos
-                    ? I18n::tr("ui.settings.launcher.manual_proxy_auth")
-                    : I18n::tr("ui.settings.launcher.manual_proxy_invalid");
+    void setProxyProtocol(ProxyProtocol protocol) {
+        auto& config = Config::data();
+        if (config.contains(PROTOCOL_KEY) && protocol == proxyProtocol()) return;
+        const ProxyMode mode = proxyMode();
+        config[PROTOCOL_KEY] = protocolKey(protocol);
+        if (!config.contains(ADDRESS_KEY)) {
+            if (auto saved = savedProxy(); saved && !saved->address.empty()) {
+                if (!config.contains(MODE_KEY) && mode == ProxyMode::Custom) {
+                    config[MODE_KEY] = modeKey(mode);
+                }
+                config[ADDRESS_KEY] = saved->address;
+                config.erase(LEGACY_MANUAL_KEY);
+            }
+        }
+        Config::save();
+        apply();
+    }
+
+    std::string proxyAddress() {
+        auto saved = savedProxy();
+        return saved ? saved->address : std::string();
+    }
+
+    void setProxyAddress(const std::string& value) {
+        auto parsed = parseProxy(value);
+        if (!parsed) {
+            auto message = value.find('@') != std::string::npos
+                    ? I18n::tr("ui.settings.launcher.proxy_auth_unsupported")
+                    : I18n::tr("ui.settings.launcher.proxy_address_invalid");
             Notices::add(Notices::Kind::Failed, std::string(message), 4000);
             return;
         }
-        if (address == savedProxy()) return;
-        Config::data()[MANUAL_KEY] = address;
+        const bool protocolChanged = parsed->protocol && *parsed->protocol != proxyProtocol();
+        auto current = savedProxy();
+        if (current && current->address == parsed->address && !protocolChanged) return;
+
+        auto& config = Config::data();
+        const ProxyMode mode = proxyMode();
+        if (!config.contains(MODE_KEY) && mode == ProxyMode::Custom) {
+            config[MODE_KEY] = modeKey(mode);
+        }
+        config[ADDRESS_KEY] = parsed->address;
+        config.erase(LEGACY_MANUAL_KEY);
+        if (parsed->protocol) {
+            config[PROTOCOL_KEY] = protocolKey(*parsed->protocol);
+        }
         Config::save();
         apply();
     }
@@ -95,20 +205,20 @@ namespace Network {
 
     void apply() {
         b_launcher_base::net::network_settings settings = b_launcher_base::net::get_network_settings();
-        settings.use_system_proxy = systemProxy();
+        const ProxyMode mode = proxyMode();
+        settings.use_system_proxy = (mode == ProxyMode::System);
         settings.proxy.clear();
-        if (!settings.use_system_proxy) {
-            if (auto address = savedProxy()) {
-                settings.proxy = *address;
+        if (mode == ProxyMode::Custom) {
+            if (auto saved = savedProxy()) {
+                if (!saved->address.empty()) {
+                    // Use socks5h:// so the proxy resolves hostnames, matching system SOCKS proxies.
+                    const char* scheme = proxyProtocol() == ProxyProtocol::Socks5 ? "socks5h://" : "http://";
+                    settings.proxy = scheme + saved->address;
+                }
             } else {
-                Notices::add(Notices::Kind::Failed, std::string(I18n::tr("ui.settings.launcher.manual_proxy_ignored")),
+                Notices::add(Notices::Kind::Failed, std::string(I18n::tr("ui.settings.launcher.proxy_saved_invalid")),
                              5000);
             }
-        }
-        // Let the proxy resolve hostnames, as for system SOCKS proxies.
-        constexpr std::string_view socks5 = "socks5://";
-        if (b_launcher_base::iequals(std::string_view(settings.proxy).substr(0, socks5.size()), socks5)) {
-            settings.proxy.replace(0, socks5.size(), "socks5h://");
         }
         b_launcher_base::net::set_network_settings(settings);
     }

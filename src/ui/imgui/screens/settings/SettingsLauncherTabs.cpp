@@ -764,26 +764,34 @@ namespace SettingsScreen::detail {
             }
         }
 
+        int networkCount() {
+            return Network::proxyMode() == Network::ProxyMode::Custom ? 4 : 2;
+        }
+
         void networkRows(float y, bool blocked) {
-            constexpr const char* proxyId = "settings#manualProxy";
-            Page::label(std::string(I18n::tr("ui.settings.launcher.system_proxy")), y);
-            toggle(
-                    "settings#systemProxy", [] { return Network::systemProxy(); },
-                    [](bool on) { Network::setSystemProxy(on); }, y, blocked);
+            constexpr const char* proxyId = "settings#proxyAddress";
+            Page::label(std::string(I18n::tr("ui.settings.launcher.proxy_mode")), y);
+            static auto proxyModeBinding = ModeBinding::mappedTranslated<Network::ProxyMode>(
+                    "settings#proxyMode", Network::proxyMode, Network::setProxyMode,
+                    optionPairs<Network::ProxyMode>(Network::PROXY_MODES));
+            select("settings#proxyMode", proxyModeBinding, y, blocked);
             y += Page::ROW_H;
-            bool useSystem = Network::systemProxy();
-            if (NewUi::textEditing == proxyId && (useSystem || ImGui::GetIO().AppFocusLost)) {
+            bool custom = Network::proxyMode() == Network::ProxyMode::Custom;
+            if (NewUi::textEditing == proxyId && (!custom || ImGui::GetIO().AppFocusLost)) {
                 NewUi::commitTextEdit();
             }
-            float savedAlpha = UiRender::alphaMul;
-            if (useSystem) {
-                UiRender::alphaMul = savedAlpha * 0.45f;
+            if (custom) {
+                Page::label(std::string(I18n::tr("ui.settings.launcher.proxy_protocol")), y);
+                static auto proxyProtocolBinding = ModeBinding::mappedTranslated<Network::ProxyProtocol>(
+                        "settings#proxyProtocol", Network::proxyProtocol, Network::setProxyProtocol,
+                        optionPairs<Network::ProxyProtocol>(Network::PROXY_PROTOCOLS));
+                select("settings#proxyProtocol", proxyProtocolBinding, y, blocked);
+                y += Page::ROW_H;
+                textRow(proxyId, I18n::tr("ui.settings.launcher.proxy_address").data(), Network::proxyAddress,
+                        Network::setProxyAddress, y, blocked,
+                        I18n::tr("ui.settings.launcher.proxy_address_hint").data());
+                y += Page::ROW_H;
             }
-            textRow(proxyId, I18n::tr("ui.settings.launcher.manual_proxy").data(), Network::manualProxy,
-                    Network::setManualProxy, y, blocked || useSystem,
-                    I18n::tr("ui.settings.launcher.manual_proxy_hint").data());
-            UiRender::alphaMul = savedAlpha;
-            y += Page::ROW_H;
             Page::label(std::string(I18n::tr("ui.settings.launcher.offline_launch")), y);
             toggle(
                     "settings#offlineLaunch", [] { return Network::offlineLaunch(); },
@@ -910,7 +918,7 @@ namespace SettingsScreen::detail {
 
     void drawNetwork(bool covered) {
         constexpr int sources = (int) DownloadSources::KINDS.size();
-        constexpr int rows = 3;
+        int rows = networkCount();
         float contentH = 2 * Page::CAPTION_H + (sources + rows) * Page::ROW_H + Page::GAP;
         Page::Scroll body("settings#network", Page::top(), MainWindow::height() - 14.0f, contentH);
         bool outside = body.begin();

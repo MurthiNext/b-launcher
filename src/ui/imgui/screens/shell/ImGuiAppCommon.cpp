@@ -200,7 +200,7 @@ namespace ImGuiAppCommon {
     }
 
     bool CloseGuard::requestClose(const std::function<void()>& finishClose) {
-        if (NewUi::textEditing == "settings#manualProxy") {
+        if (NewUi::textEditing == "settings#proxyAddress") {
             NewUi::commitTextEdit();
         }
         Crashes::cancelAsk();
