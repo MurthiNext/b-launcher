@@ -314,7 +314,7 @@ namespace exui {
                 if (focusedAvailable)
                     for (auto target = focused; target; target = Hold(target->GetParent()))
                         if (target->OnKeyDown(UINT(wp), UINT(lp))) {
-                            if (lifetime.expired() || !m_hwnd || m_focused) return true;
+                            if (lifetime.expired() || !m_hwnd || m_focused || wp != VK_TAB) return true;
                             break; // Tab still moves focus when the handler cleared it
                         }
                 if (lifetime.expired() || !m_hwnd) return true;

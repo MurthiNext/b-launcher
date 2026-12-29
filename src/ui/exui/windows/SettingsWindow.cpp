@@ -695,7 +695,7 @@ namespace ForgottenMelody {
 
             void OnFocusChanged(bool focused) override {
                 EditBox::OnFocusChanged(focused);
-                if (!focused) {
+                if (!focused && !reverting) {
                     Network::setManualProxy(trimmed(GetText()));
                     if (auto* window = GetWindow(); window && !window->IsDestroying()) {
                         SetText(Platform::widen(Network::manualProxy()));
@@ -705,10 +705,19 @@ namespace ForgottenMelody {
 
             bool OnKeyDown(UINT key, UINT flags) override {
                 if (key != VK_RETURN && key != VK_ESCAPE) return EditBox::OnKeyDown(key, flags);
-                if (key == VK_ESCAPE) SetText(Platform::widen(Network::manualProxy()));
+                if (key == VK_ESCAPE) {
+                    reverting = true;
+                    SetText(Platform::widen(Network::manualProxy()));
+                    if (auto* window = GetWindow()) window->SetFocusedWidget(nullptr);
+                    reverting = false;
+                    return true;
+                }
                 if (auto* window = GetWindow()) window->SetFocusedWidget(nullptr);
                 return true;
             }
+
+        private:
+            bool reverting = false;
         };
 
         class SettingsWindow : public SectionedForm {
@@ -1288,7 +1297,13 @@ namespace ForgottenMelody {
             }
 
             LRESULT HandleMessage(UINT msg, WPARAM wp, LPARAM lp) override {
-                if (msg == WM_CLOSE || (msg == WM_KILLFOCUS && reinterpret_cast<HWND>(wp) != GetHwnd()) ||
+                bool losingFocus = false;
+                if (msg == WM_KILLFOCUS) {
+                    HWND next = reinterpret_cast<HWND>(wp);
+                    bool ownedPopup = next != nullptr && GetWindow(next, GW_OWNER) == GetHwnd();
+                    losingFocus = next != GetHwnd() && !ownedPopup;
+                }
+                if (msg == WM_CLOSE || losingFocus || (msg == WM_ACTIVATEAPP && !wp) ||
                     (msg == WM_NCLBUTTONDOWN && wp == HTCAPTION)) {
                     finishProxyEdit();
                 }

@@ -200,6 +200,9 @@ namespace ImGuiAppCommon {
     }
 
     bool CloseGuard::requestClose(const std::function<void()>& finishClose) {
+        if (NewUi::textEditing == "settings#manualProxy") {
+            NewUi::commitTextEdit();
+        }
         Crashes::cancelAsk();
         if (!closingRoom && Multiplayer::active()) {
             closingRoom = true;
