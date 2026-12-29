@@ -46,6 +46,8 @@
 #include "ui/imgui/widget/SliderWidget.h"
 #include "ui/imgui/widget/SwatchWidget.h"
 
+#include "imgui.h"
+
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
@@ -763,17 +765,21 @@ namespace SettingsScreen::detail {
         }
 
         void networkRows(float y, bool blocked) {
+            constexpr const char* proxyId = "settings#manualProxy";
             Page::label(std::string(I18n::tr("ui.settings.launcher.system_proxy")), y);
             toggle(
                     "settings#systemProxy", [] { return Network::systemProxy(); },
                     [](bool on) { Network::setSystemProxy(on); }, y, blocked);
             y += Page::ROW_H;
             bool useSystem = Network::systemProxy();
+            if (NewUi::textEditing == proxyId && (useSystem || ImGui::GetIO().AppFocusLost)) {
+                NewUi::commitTextEdit();
+            }
             float savedAlpha = UiRender::alphaMul;
             if (useSystem) {
                 UiRender::alphaMul = savedAlpha * 0.45f;
             }
-            textRow("settings#manualProxy", I18n::tr("ui.settings.launcher.manual_proxy").data(), Network::manualProxy,
+            textRow(proxyId, I18n::tr("ui.settings.launcher.manual_proxy").data(), Network::manualProxy,
                     Network::setManualProxy, y, blocked || useSystem,
                     I18n::tr("ui.settings.launcher.manual_proxy_hint").data());
             UiRender::alphaMul = savedAlpha;
