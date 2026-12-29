@@ -765,11 +765,13 @@ namespace SettingsScreen::detail {
         }
 
         int networkCount() {
-            return Network::proxyMode() == Network::ProxyMode::Custom ? 4 : 2;
+            return Network::proxyMode() == Network::ProxyMode::Custom ? 6 : 2;
         }
 
         void networkRows(float y, bool blocked) {
-            constexpr const char* proxyId = "settings#proxyAddress";
+            constexpr const char* proxyAddressId = "settings#proxyAddress";
+            constexpr const char* proxyUsernameId = "settings#proxyUsername";
+            constexpr const char* proxyPasswordId = "settings#proxyPassword";
             Page::label(std::string(I18n::tr("ui.settings.launcher.proxy_mode")), y);
             static auto proxyModeBinding = ModeBinding::mappedTranslated<Network::ProxyMode>(
                     "settings#proxyMode", Network::proxyMode, Network::setProxyMode,
@@ -777,7 +779,9 @@ namespace SettingsScreen::detail {
             select("settings#proxyMode", proxyModeBinding, y, blocked);
             y += Page::ROW_H;
             bool custom = Network::proxyMode() == Network::ProxyMode::Custom;
-            if (NewUi::textEditing == proxyId && (!custom || ImGui::GetIO().AppFocusLost)) {
+            const bool editingProxy = NewUi::textEditing == proxyAddressId || NewUi::textEditing == proxyUsernameId ||
+                    NewUi::textEditing == proxyPasswordId;
+            if (editingProxy && (!custom || ImGui::GetIO().AppFocusLost)) {
                 NewUi::commitTextEdit();
             }
             if (custom) {
@@ -787,9 +791,16 @@ namespace SettingsScreen::detail {
                         optionPairs<Network::ProxyProtocol>(Network::PROXY_PROTOCOLS));
                 select("settings#proxyProtocol", proxyProtocolBinding, y, blocked);
                 y += Page::ROW_H;
-                textRow(proxyId, I18n::tr("ui.settings.launcher.proxy_address").data(), Network::proxyAddress,
+                textRow(proxyAddressId, I18n::tr("ui.settings.launcher.proxy_address").data(), Network::proxyAddress,
                         Network::setProxyAddress, y, blocked,
                         I18n::tr("ui.settings.launcher.proxy_address_hint").data());
+                y += Page::ROW_H;
+                const char* optionalHint = I18n::tr("ui.settings.launcher.proxy_optional_hint").data();
+                textRow(proxyUsernameId, I18n::tr("ui.settings.launcher.proxy_username").data(), Network::proxyUsername,
+                        Network::setProxyUsername, y, blocked, optionalHint);
+                y += Page::ROW_H;
+                textRow(proxyPasswordId, I18n::tr("ui.settings.launcher.proxy_password").data(), Network::proxyPassword,
+                        Network::setProxyPassword, y, blocked, optionalHint, true);
                 y += Page::ROW_H;
             }
             Page::label(std::string(I18n::tr("ui.settings.launcher.offline_launch")), y);

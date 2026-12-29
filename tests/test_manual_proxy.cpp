@@ -104,10 +104,51 @@ int main() {
         check(notices == noticesBefore + 1 && saves == savesBefore, address);
     }
     Network::setProxyAddress("http://user@localhost:8080");
-    check(lastNotice == I18n::tr("ui.settings.launcher.proxy_auth_unsupported"), "explain unsupported authentication");
+    check(lastNotice == I18n::tr("ui.settings.launcher.proxy_auth_in_address"), "guide user to credential fields");
     Network::setProxyAddress("user:pass@127.0.0.1:7890");
-    check(lastNotice == I18n::tr("ui.settings.launcher.proxy_auth_unsupported"), "reject bare userinfo");
+    check(lastNotice == I18n::tr("ui.settings.launcher.proxy_auth_in_address"), "reject bare userinfo in address");
     check(net::effective_proxy() == "socks5h://[::1]:1080", "retain previous proxy");
+
+    // Optional proxy username & password (preserved across mode switches, not exposed in effective_proxy).
+    Network::setProxyUsername("  alice  ");
+    Network::setProxyPassword(" p@ss:word ");
+    check(Network::proxyUsername() == "alice", "trim proxy username");
+    check(Network::proxyPassword() == " p@ss:word ", "preserve spaces and special chars in proxy password");
+    {
+        auto applied = net::get_network_settings();
+        check(applied.proxy == "socks5h://[::1]:1080" && applied.proxy_username == "alice" &&
+                      applied.proxy_password == " p@ss:word ",
+              "apply proxy credentials separately from URL");
+        check(net::effective_proxy().find("alice") == std::string::npos &&
+                      net::effective_proxy().find("p@ss") == std::string::npos,
+              "credentials never appear in effective_proxy");
+    }
+    int authSaves = saves;
+    Network::setProxyUsername("alice");
+    Network::setProxyPassword(" p@ss:word ");
+    check(saves == authSaves, "skip equivalent credential edits");
+
+    Network::setProxyMode(Network::ProxyMode::System);
+    {
+        auto applied = net::get_network_settings();
+        check(applied.proxy_username.empty() && applied.proxy_password.empty(),
+              "system proxy never receives custom credentials");
+    }
+    Network::setProxyMode(Network::ProxyMode::Custom);
+    {
+        auto applied = net::get_network_settings();
+        check(applied.proxy_username == "alice" && applied.proxy_password == " p@ss:word ",
+              "restore custom credentials when returning to custom mode");
+    }
+    Network::setProxyUsername("   ");
+    Network::setProxyPassword("");
+    check(Network::proxyUsername().empty() && Network::proxyPassword().empty() &&
+                  !Config::data().contains("proxyUsername") && !Config::data().contains("proxyPassword"),
+          "clearing credentials removes config keys");
+    {
+        auto applied = net::get_network_settings();
+        check(applied.proxy_username.empty() && applied.proxy_password.empty(), "cleared credentials applied");
+    }
 
     // Skip equivalent edit.
     Config::data()["proxyAddress"] = "  localhost:8080/ ";

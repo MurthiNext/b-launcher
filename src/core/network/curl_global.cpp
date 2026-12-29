@@ -157,6 +157,8 @@ set_network_settings (network_settings settings)
   auto &s = state ();
   std::scoped_lock lock (s.settings_mutex, s.health_mutex);
   if (s.settings.proxy != settings.proxy
+      || s.settings.proxy_username != settings.proxy_username
+      || s.settings.proxy_password != settings.proxy_password
       || s.settings.use_system_proxy != settings.use_system_proxy)
     s.health.clear ();
   s.settings = std::move (settings);
@@ -242,7 +244,20 @@ apply_common_options (CURL *easy, const network_settings &settings,
       curl_easy_setopt (easy, CURLOPT_SSL_VERIFYHOST, 0L);
     }
   if (!proxy.empty ())
-    curl_easy_setopt (easy, CURLOPT_PROXY, proxy.c_str ());
+    {
+      curl_easy_setopt (easy, CURLOPT_PROXY, proxy.c_str ());
+      if (!settings.proxy.empty ()
+          && (!settings.proxy_username.empty ()
+              || !settings.proxy_password.empty ()))
+        {
+          curl_easy_setopt (easy, CURLOPT_PROXYUSERNAME,
+                            settings.proxy_username.c_str ());
+          curl_easy_setopt (easy, CURLOPT_PROXYPASSWORD,
+                            settings.proxy_password.c_str ());
+          curl_easy_setopt (easy, CURLOPT_PROXYAUTH,
+                            static_cast<long> (CURLAUTH_ANY));
+        }
+    }
   else if (!settings.use_system_proxy)
     curl_easy_setopt (easy, CURLOPT_PROXY, "");
   if (settings.verbose)

@@ -182,6 +182,10 @@ namespace ForgottenMelody {
             PROXY_PROTOCOL,
             PROXY_ADDRESS_LABEL,
             PROXY_ADDRESS,
+            PROXY_USERNAME_LABEL,
+            PROXY_USERNAME,
+            PROXY_PASSWORD_LABEL,
+            PROXY_PASSWORD,
             OFFLINE_LAUNCH,
             SOURCE_MINECRAFT_LABEL,
             SOURCE_MINECRAFT,
@@ -428,6 +432,8 @@ namespace ForgottenMelody {
                 {PROXY_MODE_LABEL, I18n::key("ui.settings.launcher.proxy_mode")},
                 {PROXY_PROTOCOL_LABEL, I18n::key("ui.settings.launcher.proxy_protocol")},
                 {PROXY_ADDRESS_LABEL, I18n::key("ui.settings.launcher.proxy_address")},
+                {PROXY_USERNAME_LABEL, I18n::key("ui.settings.launcher.proxy_username")},
+                {PROXY_PASSWORD_LABEL, I18n::key("ui.settings.launcher.proxy_password")},
                 {OFFLINE_LAUNCH, I18n::key("ui.settings.launcher.offline_launch")},
                 {SOURCE_ASSETS_LABEL, I18n::key("downloads.sources.assets")},
                 {DELETION_GROUP, I18n::key("ui.settings.launcher.deletion_settings")},
@@ -696,12 +702,16 @@ namespace ForgottenMelody {
         public:
             EXUI_WIDGET_TYPE(ProxyEdit, exui::EditBox)
 
+            ProxyEdit(std::function<std::string()> read, std::function<void(const std::string&)> write,
+                      bool trimValue = true)
+                : read(std::move(read)), write(std::move(write)), trimValue(trimValue) {}
+
             void OnFocusChanged(bool focused) override {
                 EditBox::OnFocusChanged(focused);
                 if (!focused && !reverting) {
-                    Network::setProxyAddress(trimmed(GetText()));
+                    write(trimValue ? trimmed(GetText()) : Platform::narrow(GetText()));
                     if (auto* window = GetWindow(); window && !window->IsDestroying()) {
-                        SetText(Platform::widen(Network::proxyAddress()));
+                        SetText(Platform::widen(read()));
                     }
                 }
             }
@@ -710,7 +720,7 @@ namespace ForgottenMelody {
                 if (key != VK_RETURN && key != VK_ESCAPE) return EditBox::OnKeyDown(key, flags);
                 if (key == VK_ESCAPE) {
                     reverting = true;
-                    SetText(Platform::widen(Network::proxyAddress()));
+                    SetText(Platform::widen(read()));
                     if (auto* window = GetWindow()) window->SetFocusedWidget(nullptr);
                     reverting = false;
                     return true;
@@ -720,6 +730,9 @@ namespace ForgottenMelody {
             }
 
         private:
+            std::function<std::string()> read;
+            std::function<void(const std::string&)> write;
+            bool trimValue = true;
             bool reverting = false;
         };
 
@@ -822,6 +835,8 @@ namespace ForgottenMelody {
                         {PROXY_PROTOCOL_LABEL, ControlKind::Label},
                         {PROXY_PROTOCOL, ControlKind::Combo},
                         {PROXY_ADDRESS_LABEL, ControlKind::Label},
+                        {PROXY_USERNAME_LABEL, ControlKind::Label},
+                        {PROXY_PASSWORD_LABEL, ControlKind::Label},
                         {OFFLINE_LAUNCH, ControlKind::Check},
                         {SOURCE_MINECRAFT_LABEL, ControlKind::Label},
                         {SOURCE_MINECRAFT, ControlKind::Combo},
@@ -912,7 +927,14 @@ namespace ForgottenMelody {
                     return false;
                 }
                 AddControls(CONTROLS);
-                AddControl(PROXY_ADDRESS, std::make_shared<ProxyEdit>());
+                AddControl(PROXY_ADDRESS,
+                           std::make_shared<ProxyEdit>(Network::proxyAddress, Network::setProxyAddress, true));
+                AddControl(PROXY_USERNAME,
+                           std::make_shared<ProxyEdit>(Network::proxyUsername, Network::setProxyUsername, true));
+                auto proxyPassword =
+                        std::make_shared<ProxyEdit>(Network::proxyPassword, Network::setProxyPassword, false);
+                proxyPassword->SetPasswordMode(true);
+                AddControl(PROXY_PASSWORD, std::move(proxyPassword));
                 SetText(SOURCE_MINECRAFT_LABEL, L"Minecraft");
                 SetText(SOURCE_MODRINTH_LABEL, L"Modrinth");
                 SetText(SOURCE_CURSEFORGE_LABEL, L"CurseForge");
@@ -968,7 +990,8 @@ namespace ForgottenMelody {
                           MOD_NAMES_LABEL, MOD_NAMES, AVATAR_LABEL, AVATAR, ALLOW_MULTI});
                 MoveInto(pages.at(NETWORK_PAGE)->GetContent(),
                          {SOURCES_GROUP, NETWORK_GROUP, PROXY_MODE_LABEL, PROXY_MODE, PROXY_PROTOCOL_LABEL,
-                          PROXY_PROTOCOL, PROXY_ADDRESS_LABEL, PROXY_ADDRESS, OFFLINE_LAUNCH});
+                          PROXY_PROTOCOL, PROXY_ADDRESS_LABEL, PROXY_ADDRESS, PROXY_USERNAME_LABEL, PROXY_USERNAME,
+                          PROXY_PASSWORD_LABEL, PROXY_PASSWORD, OFFLINE_LAUNCH});
                 for (const auto& source : DOWNLOAD_SOURCES) {
                     MoveInto(pages.at(NETWORK_PAGE)->GetContent(), {source.label, source.control});
                 }
@@ -1801,7 +1824,8 @@ namespace ForgottenMelody {
                 const int shape = custom ? 1 : 0;
                 if (shape == networkShape) return;
                 networkShape = shape;
-                for (uint32_t id : {PROXY_PROTOCOL_LABEL, PROXY_PROTOCOL, PROXY_ADDRESS_LABEL, PROXY_ADDRESS}) {
+                for (uint32_t id : {PROXY_PROTOCOL_LABEL, PROXY_PROTOCOL, PROXY_ADDRESS_LABEL, PROXY_ADDRESS,
+                                    PROXY_USERNAME_LABEL, PROXY_USERNAME, PROXY_PASSWORD_LABEL, PROXY_PASSWORD}) {
                     FindControl(id)->SetVisible(custom);
                 }
                 int srcLw = labelWidthFor(
@@ -1811,12 +1835,16 @@ namespace ForgottenMelody {
                 for (const auto& source : DOWNLOAD_SOURCES)
                     sources.push_back(setting(source.label, {field(source.control, 200, 28)}, srcLw));
                 int netLw = custom
-                        ? labelWidthFor({PROXY_MODE_LABEL, PROXY_PROTOCOL_LABEL, PROXY_ADDRESS_LABEL}, 95, 160)
+                        ? labelWidthFor({PROXY_MODE_LABEL, PROXY_PROTOCOL_LABEL, PROXY_ADDRESS_LABEL,
+                                         PROXY_USERNAME_LABEL, PROXY_PASSWORD_LABEL},
+                                        95, 160)
                         : labelWidthFor({PROXY_MODE_LABEL}, 95, 160);
                 std::vector<Layout> networkRows{setting(PROXY_MODE_LABEL, {field(PROXY_MODE, 200, 28)}, netLw)};
                 if (custom) {
                     networkRows.push_back(setting(PROXY_PROTOCOL_LABEL, {field(PROXY_PROTOCOL, 200, 28)}, netLw));
                     networkRows.push_back(setting(PROXY_ADDRESS_LABEL, {field(PROXY_ADDRESS, 0)}, netLw));
+                    networkRows.push_back(setting(PROXY_USERNAME_LABEL, {field(PROXY_USERNAME, 0)}, netLw));
+                    networkRows.push_back(setting(PROXY_PASSWORD_LABEL, {field(PROXY_PASSWORD, 0)}, netLw));
                 }
                 networkRows.push_back(toggle(OFFLINE_LAUNCH));
                 setPageLayout(NETWORK_PAGE,
@@ -2257,6 +2285,9 @@ namespace ForgottenMelody {
                 Control<exui::EditBox>(SEARCH_BOX).SetPlaceholder(I18n::trw("ui.settings.screen.search_hint"));
                 Control<exui::EditBox>(PROXY_ADDRESS)
                         .SetPlaceholder(I18n::trw("ui.settings.launcher.proxy_address_hint"));
+                const std::wstring optionalHint = I18n::trw("ui.settings.launcher.proxy_optional_hint");
+                Control<exui::EditBox>(PROXY_USERNAME).SetPlaceholder(optionalHint);
+                Control<exui::EditBox>(PROXY_PASSWORD).SetPlaceholder(optionalHint);
                 updateFooter();
                 FindControl(PRODUCT)->SetFont(exui::DisplayFontFamily(), 22, Gdiplus::FontStyleBold);
                 FindControl(DOWNLOAD_NOTE)->SetTooltipText(Text(DOWNLOAD_NOTE));
@@ -2377,6 +2408,8 @@ namespace ForgottenMelody {
                 Control<exui::Label>(STYLE_HINT).SetTrimming(Gdiplus::StringTrimmingEllipsisCharacter);
                 SetChecked(ALLOW_MULTI, Config::data().value("allowMultipleInstances", true));
                 SetText(PROXY_ADDRESS, Platform::widen(Network::proxyAddress()));
+                SetText(PROXY_USERNAME, Platform::widen(Network::proxyUsername()));
+                SetText(PROXY_PASSWORD, Platform::widen(Network::proxyPassword()));
                 SetChecked(OFFLINE_LAUNCH, Network::offlineLaunch());
                 SetChecked(DELETE_CONFIRM, Deletion::confirmPermanent());
                 FindControl(RESET_SETTINGS)->SetTextColor(0xD2C00000);

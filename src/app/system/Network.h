@@ -45,6 +45,10 @@ namespace Network {
     void setProxyProtocol(ProxyProtocol protocol);
     std::string proxyAddress();
     void setProxyAddress(const std::string& value);
+    std::string proxyUsername();
+    void setProxyUsername(const std::string& value);
+    std::string proxyPassword();
+    void setProxyPassword(const std::string& value);
     bool offlineLaunch();
     void setOfflineLaunch(bool on);
     void apply();

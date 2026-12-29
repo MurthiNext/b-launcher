@@ -42,7 +42,8 @@ namespace SettingsScreen::detail {
     void toggle(const std::string& id, std::function<bool()> read, std::function<void(bool)> write, float rowY,
                 bool blocked);
     void textRow(const std::string& id, const char* label, std::function<std::string()> read,
-                 std::function<void(const std::string&)> write, float rowY, bool blocked, const char* hint = nullptr);
+                 std::function<void(const std::string&)> write, float rowY, bool blocked, const char* hint = nullptr,
+                 bool secret = false);
     void cardPage(const std::string& id, int rows, bool covered, const std::function<void(float, bool)>& paint);
     void emptyState(int glyph, const std::string& text);
 

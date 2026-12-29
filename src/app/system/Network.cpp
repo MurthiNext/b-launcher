@@ -18,6 +18,8 @@ namespace Network {
         const char* const MODE_KEY = "proxyMode";
         const char* const PROTOCOL_KEY = "proxyProtocol";
         const char* const ADDRESS_KEY = "proxyAddress";
+        const char* const USERNAME_KEY = "proxyUsername";
+        const char* const PASSWORD_KEY = "proxyPassword";
         const char* const LEGACY_SYSTEM_KEY = "systemProxy";
         const char* const LEGACY_MANUAL_KEY = "manualProxy";
         const char* const OFFLINE_KEY = "offlineLaunch";
@@ -171,7 +173,7 @@ namespace Network {
         auto parsed = parseProxy(value);
         if (!parsed) {
             auto message = value.find('@') != std::string::npos
-                    ? I18n::tr("ui.settings.launcher.proxy_auth_unsupported")
+                    ? I18n::tr("ui.settings.launcher.proxy_auth_in_address")
                     : I18n::tr("ui.settings.launcher.proxy_address_invalid");
             Notices::add(Notices::Kind::Failed, std::string(message), 4000);
             return;
@@ -194,6 +196,41 @@ namespace Network {
         apply();
     }
 
+    std::string proxyUsername() {
+        return std::string(b_launcher_base::trim(b_launcher_base::json_text(Config::data(), USERNAME_KEY)));
+    }
+
+    void setProxyUsername(const std::string& value) {
+        std::string next(b_launcher_base::trim(value));
+        auto& config = Config::data();
+        const bool hadKey = config.contains(USERNAME_KEY);
+        if (next == proxyUsername() && (hadKey || next.empty())) return;
+        if (next.empty()) {
+            config.erase(USERNAME_KEY);
+        } else {
+            config[USERNAME_KEY] = next;
+        }
+        Config::save();
+        apply();
+    }
+
+    std::string proxyPassword() {
+        return b_launcher_base::json_text(Config::data(), PASSWORD_KEY);
+    }
+
+    void setProxyPassword(const std::string& value) {
+        auto& config = Config::data();
+        const bool hadKey = config.contains(PASSWORD_KEY);
+        if (value == proxyPassword() && (hadKey || value.empty())) return;
+        if (value.empty()) {
+            config.erase(PASSWORD_KEY);
+        } else {
+            config[PASSWORD_KEY] = value;
+        }
+        Config::save();
+        apply();
+    }
+
     bool offlineLaunch() {
         return b_launcher_base::json_bool(Config::data(), OFFLINE_KEY);
     }
@@ -208,12 +245,16 @@ namespace Network {
         const ProxyMode mode = proxyMode();
         settings.use_system_proxy = (mode == ProxyMode::System);
         settings.proxy.clear();
+        settings.proxy_username.clear();
+        settings.proxy_password.clear();
         if (mode == ProxyMode::Custom) {
             if (auto saved = savedProxy()) {
                 if (!saved->address.empty()) {
                     // Use socks5h:// so the proxy resolves hostnames, matching system SOCKS proxies.
                     const char* scheme = proxyProtocol() == ProxyProtocol::Socks5 ? "socks5h://" : "http://";
                     settings.proxy = scheme + saved->address;
+                    settings.proxy_username = proxyUsername();
+                    settings.proxy_password = proxyPassword();
                 }
             } else {
                 Notices::add(Notices::Kind::Failed, std::string(I18n::tr("ui.settings.launcher.proxy_saved_invalid")),

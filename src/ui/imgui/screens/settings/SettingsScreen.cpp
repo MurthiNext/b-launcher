@@ -68,14 +68,17 @@ namespace SettingsScreen {
         }
 
         void textRow(const std::string& id, const char* label, std::function<std::string()> read,
-                     std::function<void(const std::string&)> write, float rowY, bool blocked, const char* hint) {
+                     std::function<void(const std::string&)> write, float rowY, bool blocked, const char* hint,
+                     bool secret) {
             Page::label(label, rowY);
             auto binding = std::make_shared<TextBinding>(
-                    id, std::move(read), [write](const std::string& value) { write(Ui::trim(value)); },
+                    id, std::move(read),
+                    [write, secret](const std::string& value) { write(secret ? value : Ui::trim(value)); },
                     hint != nullptr ? std::string(hint) : std::string());
             if (hint == nullptr) {
                 binding->hintKey(std::string(I18n::trKey("common.none")));
             }
+            binding->masked = secret;
             binding->limit = 1024;
             float labelEnd = mainX() + 16.0f + UiFont::width(label, UiFont::MEDIUM, UiWidgets::TEXT_CONTROL) + 16.0f;
             float fieldW = std::min(WIDE_FIELD, std::max(140.0f, Page::controlRight() - labelEnd));

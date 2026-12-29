@@ -19,6 +19,8 @@ namespace b_launcher_base::net
 struct network_settings
 {
   std::string proxy;
+  std::string proxy_username;
+  std::string proxy_password;
   bool use_system_proxy = true;
   std::string user_agent = "b-launcher-base/0.1";
   std::chrono::seconds connect_timeout { 15 };
